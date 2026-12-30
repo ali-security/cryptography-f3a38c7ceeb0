@@ -16,6 +16,7 @@ from cryptography.hazmat.backends.openssl import aead
 from cryptography.hazmat.backends.openssl.ciphers import _CipherContext
 from cryptography.hazmat.backends.openssl.cmac import _CMACContext
 from cryptography.hazmat.backends.openssl.ec import (
+    _check_key_subgroup,
     _EllipticCurvePrivateKey,
     _EllipticCurvePublicKey,
 )
@@ -616,7 +617,9 @@ class Backend:
                 errors = self._consume_errors()
                 raise ValueError("Unable to load EC key", errors)
             ec_cdata = self._ffi.gc(ec_cdata, self._lib.EC_KEY_free)
-            return _EllipticCurvePublicKey(self, ec_cdata, evp_pkey)
+            ec_public_key = _EllipticCurvePublicKey(self, ec_cdata, evp_pkey)
+            _check_key_subgroup(self, ec_cdata)
+            return ec_public_key
         elif key_type in self._dh_types:
             return rust_openssl.dh.public_key_from_ptr(
                 int(self._ffi.cast("uintptr_t", evp_pkey))
@@ -1100,7 +1103,9 @@ class Backend:
             )
         evp_pkey = self._ec_cdata_to_evp_pkey(ec_cdata)
 
-        return _EllipticCurvePublicKey(self, ec_cdata, evp_pkey)
+        public_key = _EllipticCurvePublicKey(self, ec_cdata, evp_pkey)
+        _check_key_subgroup(self, ec_cdata)
+        return public_key
 
     def load_elliptic_curve_public_bytes(
         self, curve: ec.EllipticCurve, point_bytes: bytes
@@ -1122,7 +1127,9 @@ class Backend:
         res = self._lib.EC_KEY_set_public_key(ec_cdata, point)
         self.openssl_assert(res == 1)
         evp_pkey = self._ec_cdata_to_evp_pkey(ec_cdata)
-        return _EllipticCurvePublicKey(self, ec_cdata, evp_pkey)
+        public_key = _EllipticCurvePublicKey(self, ec_cdata, evp_pkey)
+        _check_key_subgroup(self, ec_cdata)
+        return public_key
 
     def derive_elliptic_curve_private_key(
         self, private_value: int, curve: ec.EllipticCurve

@@ -1245,3 +1245,99 @@ class TestECDH:
 
         with pytest.raises(ValueError):
             key.exchange(ec.ECDH(), public_key)
+
+
+def test_invalid_sect_public_keys(backend):
+    _skip_curve_unsupported(backend, ec.SECT571K1())
+    public_numbers = ec.EllipticCurvePublicNumbers(1, 1, ec.SECT571K1())
+    with pytest.raises(ValueError):
+        public_numbers.public_key()
+
+    point = binascii.unhexlify(
+        b"0400000000000000000000000000000000000000000000000000000000000000000"
+        b"0000000000000000000000000000000000000000000000000000000000000000000"
+        b"0000000000010000000000000000000000000000000000000000000000000000000"
+        b"0000000000000000000000000000000000000000000000000000000000000000000"
+        b"0000000000000000000001"
+    )
+    with pytest.raises(ValueError):
+        ec.EllipticCurvePublicKey.from_encoded_point(ec.SECT571K1(), point)
+
+    der = binascii.unhexlify(
+        b"3081a7301006072a8648ce3d020106052b810400260381920004000000000000000"
+        b"0000000000000000000000000000000000000000000000000000000000000000000"
+        b"0000000000000000000000000000000000000000000000000000000000000100000"
+        b"0000000000000000000000000000000000000000000000000000000000000000000"
+        b"0000000000000000000000000000000000000000000000000000000000000000000"
+        b"00001"
+    )
+    with pytest.raises(ValueError):
+        serialization.load_der_public_key(der)
+
+    pem = textwrap.dedent("""-----BEGIN PUBLIC KEY-----
+    MIGnMBAGByqGSM49AgEGBSuBBAAmA4GSAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+    AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+    AAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+    AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE=
+    -----END PUBLIC KEY-----""").encode()
+    with pytest.raises(ValueError):
+        serialization.load_pem_public_key(pem)
+
+
+@pytest.mark.parametrize(
+    "curve",
+    [
+        ec.SECT163K1(),
+        ec.SECT233K1(),
+        ec.SECT283K1(),
+        ec.SECT409K1(),
+        ec.SECT571K1(),
+    ],
+)
+def test_sect_small_subgroup_public_keys(backend, curve):
+    # (0, 1) is on every Koblitz curve y^2 + xy = x^3 + ax^2 + 1 and has
+    # order 2, so it is outside of the prime order subgroup. Every public key
+    # loading path must reject it via the subgroup check.
+    _skip_curve_unsupported(backend, curve)
+    valid_key = ec.generate_private_key(curve, backend).public_key()
+    valid_point = valid_key.public_bytes(
+        serialization.Encoding.X962,
+        serialization.PublicFormat.UncompressedPoint,
+    )
+    valid_der = valid_key.public_bytes(
+        serialization.Encoding.DER,
+        serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+    assert valid_der.endswith(valid_point)
+
+    field_len = (len(valid_point) - 1) // 2
+    bad_point = (
+        b"\x04"
+        + (0).to_bytes(field_len, "big")
+        + (1).to_bytes(field_len, "big")
+    )
+    bad_der = valid_der[: -len(valid_point)] + bad_point
+    bad_b64 = binascii.b2a_base64(bad_der, newline=False).decode("ascii")
+    bad_pem = (
+        "-----BEGIN PUBLIC KEY-----\n"
+        + "\n".join(textwrap.wrap(bad_b64, 64))
+        + "\n-----END PUBLIC KEY-----\n"
+    ).encode("ascii")
+
+    match = "key out of range"
+    with pytest.raises(ValueError, match=match):
+        ec.EllipticCurvePublicNumbers(0, 1, curve).public_key(backend)
+    with pytest.raises(ValueError, match=match):
+        ec.EllipticCurvePublicKey.from_encoded_point(curve, bad_point)
+    with pytest.raises(ValueError, match=match):
+        serialization.load_der_public_key(bad_der, backend)
+    with pytest.raises(ValueError, match=match):
+        serialization.load_pem_public_key(bad_pem, backend)
+
+    # Keys in the prime order subgroup still load through every path.
+    assert valid_key.public_numbers().public_key(backend) == valid_key
+    assert (
+        ec.EllipticCurvePublicKey.from_encoded_point(curve, valid_point)
+        == valid_key
+    )
+    assert serialization.load_der_public_key(valid_der, backend) == valid_key
