@@ -2,7 +2,9 @@
 
 case "${1}" in
     install)
-        git clone --depth=1 https://github.com/certbot/certbot
+        # seal: pinned to the last certbot commit before the 41.0.4 release (2023-09-19); its
+        # HEAD is three years newer and no longer supports this cryptography release.
+        git init -q certbot && git -C certbot fetch -q --depth=1 https://github.com/certbot/certbot 23f9dfc655f2492e2d6f2dd00db92eac70e5b804 && git -C certbot checkout -q FETCH_HEAD
         cd certbot
         git rev-parse HEAD
         tools/pip_install.py -e ./acme[test]
